@@ -1,28 +1,31 @@
 // Token Radar, model radar-5 (Node 22, standard library only).
 //
-// The program reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), fits the
-// value curve from the snapshot's own live-token protocols, scores every rankable pre-token protocol,
-// writes the ranked board to /output/board.json, and copies this repository's dashboard/ and
-// screenshots/ to /output. Last, it writes /output/dossier.json, the summary the judge reads, with
-// the vendored make.fun library.
+// What the program does: it reads the sealed snapshot from /input/snapshot.json (or
+// --input <file|dir>), fits the value line from the snapshot's own live-token protocols,
+// scores every rankable pre-token protocol, writes the ranked board to /output/board.json,
+// and copies this repository's dashboard/ and screenshots/ to /output. Last, it writes
+// /output/dossier.json, the summary the judge reads, with the vendored make.fun library.
 //
-// The dashboard is a static page, no framework and no network: dashboard/index.html, dashboard/app.css
-// and dashboard/app.js read /output/data.js, which this program writes from the same board.
+// The dashboard is a static page — no framework and no network: dashboard/index.html,
+// dashboard/app.css and dashboard/app.js read /output/data.js, which this program writes
+// from the same board.
 //
-// IMPORTANT: never delete the output directory itself. In the grader /output is a mounted directory,
-// so removing it fails (device busy) and the run exits 1. Just create it if missing and overwrite its
-// contents; the grader hands the program an empty /output each run, and both runs must write the same
-// bytes, so nothing here depends on the time or on chance.
+// IMPORTANT: never delete the output directory itself. In the grader /output is a mounted
+// directory, so removing it fails (device busy) and the run exits 1. Just create it if
+// missing and overwrite its contents; the grader hands the program an empty /output each
+// run, and both runs must write the same bytes, so nothing here depends on the time or
+// on chance.
 //
-// Gate note: the program refuses to write anything when the board fails its own gate check
-// (boardIssue), so a broken board can never reach the dossier. The sealed snapshot the model is
-// fitted from is mounted by the grader at /input/snapshot.json and is not kept in this repo:
-// local runs pass it with --input <kit>/input/snapshot.json instead.
+// Gate note: the program refuses to write anything when the board fails its own gate
+// check (boardIssue), so a broken board can never reach the dossier. The sealed snapshot
+// the model is fitted from is mounted by the grader at /input/snapshot.json and is not
+// kept in this repo: local runs pass it with --input <kit>/input/snapshot.json instead.
 //
-// Radar-5 changes, all from the snapshot's own checks: the maturity multiplier is gone (age
-// correlates -0.02 with the curve's residual, so the model stops paying for age), the farm plan
-// gains an eighth step (decide the exit before you need it), and the fit now reports its
-// five-fold error beside its leave-one-out error. See lib/model.ts for the numbers.
+// Radar-5 changes, all from the snapshot's own checks: the maturity multiplier is gone
+// (age correlates -0.02 with the line's residual, so the model stops paying for age), the
+// farm plan gains an eighth step (decide the exit before you need it), and the fit now
+// reports its five-fold error beside its leave-one-out error. See lib/model.ts for the
+// numbers.
 //
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <kit>/input/snapshot.json
@@ -40,35 +43,21 @@ const TEXT_MAX_BYTES = 65_536;
 const SCREENSHOT_CAPS = { max: 4, max_bytes: 524_288 };
 const IMAGE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 
-/** --name <value> out of the arguments, or the fallback. */
+/** The value of `--name <value>` or `--name=<value>` on the command line, else the fallback. */
 function arg(name: string, fallback: string): string {
-  const at = process.argv.indexOf(`--${name}`);
-  if (at >= 0 && at + 1 < process.argv.length) return process.argv[at + 1]!;
-  const withEquals = process.argv.find((a) => a.startsWith(`--${name}=`));
-  return withEquals === undefined ? fallback : withEquals.slice(name.length + 3);
+  const argv = process.argv;
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === `--${name}` && i + 1 < argv.length) return argv[i + 1]!;
+    if (argv[i]!.startsWith(`--${name}=`)) return argv[i]!.slice(name.length + 3);
+  }
+  return fallback;
 }
 
-const inputArg = arg('input', '/input');
-const inputFile = inputArg.endsWith('.json') ? inputArg : join(inputArg, 'snapshot.json');
-if (!existsSync(inputFile)) {
-  process.stderr.write(`token radar: no snapshot at ${inputFile}: pass --input <snapshot.json|directory> or mount the sealed /input\n`);
-  process.exit(2);
+/** Fail with a message on stderr and the given exit code. */
+function fail(message: string, code: number): never {
+  process.stderr.write(message);
+  process.exit(code);
 }
-const out = arg('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
-
-const snapshot = parseSnapshot(readFileSync(inputFile, 'utf8'));
-const { board, radar, fit } = buildRadar(snapshot);
-const issue = boardIssue(board, snapshot);
-if (issue !== null) {
-  process.stderr.write(`token radar: the model wrote a board the gate refuses: ${issue}\n`);
-  process.exit(1);
-}
-
-// The output directory is created if missing and its contents are overwritten; the grader hands the
-// program an empty /output each run, and both runs must write exactly the same bytes.
-mkdirSync(out, { recursive: true });
-writeFileSync(join(out, 'board.json'), `${JSON.stringify({ rows: board })}\n`);
-writeFileSync(join(out, 'data.js'), dataScript(radar));
 
 /** Copy one directory's regular files into `to`, skipping names that start with a dot. */
 function copyFiles(from: string, to: string): string[] {
@@ -85,16 +74,37 @@ function copyFiles(from: string, to: string): string[] {
   return copied;
 }
 
+const inputArg = arg('input', '/input');
+const inputFile = inputArg.endsWith('.json') ? inputArg : join(inputArg, 'snapshot.json');
+if (!existsSync(inputFile)) {
+  fail(`token radar: no snapshot at ${inputFile}: pass --input <snapshot.json|directory> or mount the sealed /input\n`, 2);
+}
+const out = arg('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
+
+const snapshot = parseSnapshot(readFileSync(inputFile, 'utf8'));
+const { board, radar, fit } = buildRadar(snapshot);
+const issue = boardIssue(board, snapshot);
+if (issue !== null) {
+  fail(`token radar: the model wrote a board the gate refuses: ${issue}\n`, 1);
+}
+
+// The output directory is created if missing and its contents are overwritten; the grader hands the
+// program an empty /output each run, and both runs must write exactly the same bytes.
+mkdirSync(out, { recursive: true });
+writeFileSync(join(out, 'board.json'), `${JSON.stringify({ rows: board })}\n`);
+writeFileSync(join(out, 'data.js'), dataScript(radar));
+
 copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
 const shots = copyFiles(join(here, 'screenshots'), join(out, 'screenshots'));
 if (shots.length < 4) {
-  process.stderr.write(`token radar: screenshots/ holds ${shots.length} image${shots.length === 1 ? '' : 's'}: hand in 4, the board, a detail view, a filtered view and the live-token tab\n`);
-  process.exit(1);
+  fail(
+    `token radar: screenshots/ holds ${shots.length} image${shots.length === 1 ? '' : 's'}: hand in 4, the board, a detail view, a filtered view and the live-token tab\n`,
+    1,
+  );
 }
 for (const name of shots) {
   if (!IMAGE_NAME.test(name)) {
-    process.stderr.write(`token radar: screenshots/${name}: a name is letters, digits and . _ -, 1 to 128 characters\n`);
-    process.exit(1);
+    fail(`token radar: screenshots/${name}: a name is letters, digits and . _ -, 1 to 128 characters\n`, 1);
   }
 }
 
