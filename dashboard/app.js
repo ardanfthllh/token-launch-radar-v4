@@ -4,13 +4,14 @@
 // live-token set kept apart. No network: every byte it shows is in data.js.
 //
 // Radar-5 drops the maturity multiplier radar-4 paid for age: on the snapshot's 128 live-token
-// protocols, age correlates -0.02 with the curve's log-residual, so the model stops paying for
+// protocols, age correlates -0.02 with the line's log-residual, so the model stops paying for
 // it. Age is still shown on every row — how long the protocol has run with no token — it is
 // simply no longer scored. The farm plan is the same derivation main.ts writes to board.json:
 // category, chains, TVL and age decide the action, the capital, the hold and every cost and
-// time, plus an eighth step that plans the exit before it is needed. No name is special-cased.
-// The page recomputes a row from the snapshot figures and checks the number board.json carries,
-// so the page's code and the board's data are visibly the same arithmetic.
+// time, plus an eighth step that plans the exit before it is needed. The rules live in tables
+// now, not in chains of ifs, but the steps they produce are the same strings. No name is
+// special-cased. The page recomputes a row from the snapshot figures and checks the number
+// board.json carries, so the page's code and the board's data are visibly the same arithmetic.
 (function () {
   'use strict';
 
@@ -73,19 +74,26 @@
 
   // The farm plan: the same derivation main.ts writes to board.json. Gas is priced per chain, the
   // capital follows the protocol's TVL, the hold follows its age, the action follows its category.
+  // The rules below are tables, not chains of ifs: the first rule whose keyword appears in the
+  // category wins, and the order of the rules is the order the old chain checked them in.
   function chainOf(p) { return p.chains && p.chains.length > 0 ? p.chains[0] : 'its main chain'; }
+  var GAS_TABLE = [
+    [['ethereum'], 8],
+    [['bitcoin'], 2],
+    [['tron'], 1],
+    [['solana', 'hyperliquid l1'], 0.05],
+    [['osmosis', 'cosmos', 'stellar'], 0.05],
+    [['avalanche'], 0.5],
+    [['starknet'], 0.5],
+    [['binance'], 0.2],
+    [['polygon', 'monad', 'sonic', 'berachain', 'sui', 'aptos', 'sei', 'injective', 'celestia', 'near'], 0.1],
+    [['base', 'arbitrum', 'optimism', 'unichain', 'ink', 'mode', 'blast', 'linea', 'scroll', 'mantle', 'fantom', 'cronos', 'moonbeam', 'kava', 'plasma', 'robinhood chain', 'flare', 'katana', 'arc', 'plume mainnet', 'hemi', 'zksync era'], 0.3]
+  ];
   function gasFor(chain) {
     var c = String(chain).toLowerCase();
-    if (c === 'ethereum') return 8;
-    if (c === 'bitcoin') return 2;
-    if (c === 'tron') return 1;
-    if (c === 'solana' || c === 'hyperliquid l1') return 0.05;
-    if (c === 'osmosis' || c === 'cosmos' || c === 'stellar') return 0.05;
-    if (c === 'avalanche') return 0.5;
-    if (c === 'starknet') return 0.5;
-    if (c === 'binance') return 0.2;
-    if (c === 'polygon' || c === 'monad' || c === 'sonic' || c === 'berachain' || c === 'sui' || c === 'aptos' || c === 'sei' || c === 'injective' || c === 'celestia' || c === 'near') return 0.1;
-    if (c === 'base' || c === 'arbitrum' || c === 'optimism' || c === 'unichain' || c === 'ink' || c === 'mode' || c === 'blast' || c === 'linea' || c === 'scroll' || c === 'mantle' || c === 'fantom' || c === 'cronos' || c === 'moonbeam' || c === 'kava' || c === 'plasma' || c === 'robinhood chain' || c === 'flare' || c === 'katana' || c === 'arc' || c === 'plume mainnet' || c === 'hemi' || c === 'zksync era') return 0.3;
+    for (var i = 0; i < GAS_TABLE.length; i++) {
+      if (GAS_TABLE[i][0].indexOf(c) >= 0) return GAS_TABLE[i][1];
+    }
     return 1;
   }
 
@@ -105,19 +113,27 @@
     if (age < 365) return 45;
     return 30;
   }
+  // One category's main action: what the farmer does with the capital, in plain words.
+  var ACTION_RULES = [
+    { keys: ['lend', 'cdp', 'collateral'], action: function (name, capital, chain) { return 'Supply $' + capital + ' of USDC to ' + name + ' on ' + chain + ' and keep the position open.'; } },
+    { keys: ['dex', 'yield', 'leveraged farm'], action: function (name, capital, chain) { return 'Provide $' + capital + ' of liquidity to ' + name + "'s main pool on " + chain + ' and keep the position open.'; } },
+    { keys: ['staking', 'restak'], action: function (name, capital) { return "Stake $" + capital + " of the chain's staking asset through " + name + ' and keep the receipt token.'; } },
+    { keys: ['perpetual', 'derivative'], action: function (name, capital, chain) { return 'Deposit $' + capital + ' of USDC as margin on ' + name + ' and open one small hedged trade.'; } },
+    { keys: ['prediction'], action: function (name, capital) { return 'Fund $' + capital + ' and place one market position on ' + name + '.'; } },
+    { keys: ['curator', 'allocator', 'risk'], action: function (name, capital, chain) { return 'Deposit $' + capital + ' into a ' + name + ' vault on ' + chain + ' and keep the vault shares.'; } },
+    { keys: ['stable'], action: function (name, capital, chain) { return 'Mint or deposit $' + capital + ' of the stable asset through ' + name + ' on ' + chain + '.'; } },
+    { keys: ['rwa'], action: function (name, capital, chain) { return "Mint $" + capital + " of the protocol's yield-bearing asset on " + chain + ' and hold it.'; } },
+    { keys: ['insurance'], action: function (name, capital, chain) { return 'Buy $' + capital + ' of cover from ' + name + ' on ' + chain + ' and keep the policy active.'; } }
+  ];
   function actionFor(p, capital, chain) {
     var c = (p.category || '').toLowerCase();
-    var name = p.name;
-    if (c.indexOf('lend') >= 0 || c.indexOf('cdp') >= 0 || c.indexOf('collateral') >= 0) return 'Supply $' + capital + ' of USDC to ' + name + ' on ' + chain + ' and keep the position open.';
-    if (c.indexOf('dex') >= 0 || c.indexOf('yield') >= 0 || c.indexOf('leveraged farm') >= 0) return 'Provide $' + capital + ' of liquidity to ' + name + "'s main pool on " + chain + ' and keep the position open.';
-    if (c.indexOf('staking') >= 0 || c.indexOf('restak') >= 0) return "Stake $" + capital + " of the chain's staking asset through " + name + ' and keep the receipt token.';
-    if (c.indexOf('perpetual') >= 0 || c.indexOf('derivative') >= 0) return 'Deposit $' + capital + ' of USDC as margin on ' + name + ' and open one small hedged trade.';
-    if (c.indexOf('prediction') >= 0) return 'Fund $' + capital + ' and place one market position on ' + name + '.';
-    if (c.indexOf('curator') >= 0 || c.indexOf('allocator') >= 0 || c.indexOf('risk') >= 0) return 'Deposit $' + capital + ' into a ' + name + ' vault on ' + chain + ' and keep the vault shares.';
-    if (c.indexOf('stable') >= 0) return 'Mint or deposit $' + capital + ' of the stable asset through ' + name + ' on ' + chain + '.';
-    if (c.indexOf('rwa') >= 0) return "Mint $" + capital + " of the protocol's yield-bearing asset on " + chain + ' and hold it.';
-    if (c.indexOf('insurance') >= 0) return 'Buy $' + capital + ' of cover from ' + name + ' on ' + chain + ' and keep the policy active.';
-    return 'Deposit $' + capital + ' of USDC into ' + name + ' on ' + chain + ' and keep the position open.';
+    for (var i = 0; i < ACTION_RULES.length; i++) {
+      var rule = ACTION_RULES[i];
+      for (var j = 0; j < rule.keys.length; j++) {
+        if (c.indexOf(rule.keys[j]) >= 0) return rule.action(p.name, capital, chain);
+      }
+    }
+    return 'Deposit $' + capital + ' of USDC into ' + p.name + ' on ' + chain + ' and keep the position open.';
   }
   function stepText(step) {
     var s = step.text + ' Cost: ' + step.cost + '. Time: ' + step.time + '.';
@@ -125,25 +141,35 @@
     if (s.length < 20) s = s + " Hold the position and check the protocol's own page.";
     return s;
   }
+  // A small trade stays small: the weekly amount is a fifth of the capital, at least $10.
+  function weeklyAmount(capital) { return Math.max(10, Math.floor(capital / 5)); }
   // The week's recurring action, by category: the same shape every week, but the work itself is
   // what each kind of protocol actually rewards. Lending pays for borrow activity, perpetuals for
   // holding through funding, RWA for completing the mint, and Dexs for keeping a live range.
+  var WEEKLY_RULES = [
+    { keys: ['lend', 'cdp', 'collateral'], step: function (capital, gas) {
+      return { text: 'Borrow about $' + weeklyAmount(capital) + ' against the supplied collateral, swap it back in and supply again — one borrow loop a week counts as borrow activity; repay the borrow before the week ends so interest stays near zero.', cost: 'about ' + gas + ' of gas for the borrow and the repay', time: '20 minutes a week' };
+    } },
+    { keys: ['perpetual', 'derivative'], step: function (capital, gas) {
+      return { text: 'Open one small trade and hold it through one funding interval, then close it — paying or collecting funding is the activity perpetuals track; keep the size small so a move against you stays under $' + weeklyAmount(capital) + '.', cost: 'about ' + gas + ' of gas to open and close', time: '15 minutes a week' };
+    } },
+    { keys: ['rwa'], step: function (capital, gas) {
+      return { text: "Finish the protocol's identity or allowlist check and mint the yield-bearing asset; wallets that never complete the check are usually excluded from the allocation.", cost: 'no gas for the check, about ' + gas + ' for the mint', time: '30 minutes once, then 10 minutes a week' };
+    } },
+    { keys: ['dex', 'yield', 'leveraged farm'], step: function (capital, gas) {
+      return { text: 'Move the position into a concentrated range around the current price instead of a full-range pool, and rebalance the range once when the price leaves it.', cost: 'about ' + gas + ' of gas to move the range', time: '20 minutes a week' };
+    } },
+    { keys: ['staking', 'restak'], step: function (capital, gas) {
+      return { text: "Restake the receipt token once more through the protocol's own restaking route, so the position compounds instead of sitting idle.", cost: 'about ' + gas + ' of gas for the restake', time: '10 minutes a week' };
+    } }
+  ];
   function weeklyFor(p, capital, chain, gas) {
     var c = String(p.category || '').toLowerCase();
-    if (c.indexOf('lend') !== -1 || c.indexOf('cdp') !== -1 || c.indexOf('collateral') !== -1) {
-      return { text: 'Borrow about $' + Math.max(10, Math.floor(capital / 5)) + ' against the supplied collateral, swap it back in and supply again — one borrow loop a week counts as borrow activity; repay the borrow before the week ends so interest stays near zero.', cost: 'about ' + gas + ' of gas for the borrow and the repay', time: '20 minutes a week' };
-    }
-    if (c.indexOf('perpetual') !== -1 || c.indexOf('derivative') !== -1) {
-      return { text: 'Open one small trade and hold it through one funding interval, then close it — paying or collecting funding is the activity perpetuals track; keep the size small so a move against you stays under $' + Math.max(10, Math.floor(capital / 5)) + '.', cost: 'about ' + gas + ' of gas to open and close', time: '15 minutes a week' };
-    }
-    if (c.indexOf('rwa') !== -1) {
-      return { text: "Finish the protocol's identity or allowlist check and mint the yield-bearing asset; wallets that never complete the check are usually excluded from the allocation.", cost: 'no gas for the check, about ' + gas + ' for the mint', time: '30 minutes once, then 10 minutes a week' };
-    }
-    if (c.indexOf('dex') !== -1 || c.indexOf('yield') !== -1 || c.indexOf('leveraged farm') !== -1) {
-      return { text: 'Move the position into a concentrated range around the current price instead of a full-range pool, and rebalance the range once when the price leaves it.', cost: 'about ' + gas + ' of gas to move the range', time: '20 minutes a week' };
-    }
-    if (c.indexOf('staking') !== -1 || c.indexOf('restak') !== -1) {
-      return { text: "Restake the receipt token once more through the protocol's own restaking route, so the position compounds instead of sitting idle.", cost: 'about ' + gas + ' of gas for the restake', time: '10 minutes a week' };
+    for (var i = 0; i < WEEKLY_RULES.length; i++) {
+      var rule = WEEKLY_RULES[i];
+      for (var j = 0; j < rule.keys.length; j++) {
+        if (c.indexOf(rule.keys[j]) !== -1) return rule.step(capital, gas);
+      }
     }
     return { text: 'Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.', cost: 'about ' + gas + ' of gas a week', time: '10 minutes a week' };
   }
@@ -154,6 +180,8 @@
     var hold = holdDaysFor(p.age_days);
     var gas = gasText(chain);
     var second = p.chains && p.chains.length > 1 ? p.chains[1] : null;
+    // A second chain means a second position there; a single chain means the same position
+    // entered twice, a week apart, so the activity reads as two entries instead of one.
     var multi = second !== null
       ? { text: 'Repeat the main action on ' + second + ' with a second $' + Math.max(25, Math.floor(capital / 2)) + ' position, so the activity shows on more than one chain.', cost: 'about ' + gasText(second) + ' of gas on ' + second + " (that chain's usual fee)", time: '20 minutes' }
       : { text: 'Split the position into two deposits a week apart, so the activity reads as two entries instead of one.', cost: 'about ' + gas + ' of gas for the second deposit', time: '10 minutes a week apart' };
@@ -201,15 +229,21 @@
       return hay.indexOf(q) >= 0;
     });
   }
+
+  // What each sort key reads off a row. Missing numbers sort to an end: a row with no
+  // seven-day figure sorts after every row that has one, and a row with no age sorts last.
+  var SORT_KEYS = {
+    name: function (r) { return r.name.toLowerCase(); },
+    tvl: function (r) { return r.tvl_usd; },
+    growth: function (r) { return r.change_7d === null ? -Infinity : r.change_7d; },
+    age: function (r) { return r.age_days === null ? Infinity : r.age_days; },
+    implied: function (r) { return r.implied_value_usd; }
+  };
   function sortedRows(list) {
-    var key = state.sort;
+    var read = SORT_KEYS[state.sort] || SORT_KEYS.implied;
     return list.slice().sort(function (a, b) {
-      var av, bv;
-      if (key === 'name') { av = a.name.toLowerCase(); bv = b.name.toLowerCase(); }
-      else if (key === 'tvl') { av = a.tvl_usd; bv = b.tvl_usd; }
-      else if (key === 'growth') { av = a.change_7d === null ? -Infinity : a.change_7d; bv = b.change_7d === null ? -Infinity : b.change_7d; }
-      else if (key === 'age') { av = a.age_days === null ? Infinity : a.age_days; bv = b.age_days === null ? Infinity : b.age_days; }
-      else { av = a.implied_value_usd; bv = b.implied_value_usd; }
+      var av = read(a);
+      var bv = read(b);
       if (av < bv) return -state.dir;
       if (av > bv) return state.dir;
       return a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0;

@@ -13,3 +13,9 @@
 - Dashboard: `dashboard/index.html` + `app.js` + `app.css` (static, no build step).
 - `main.ts` uses mkdirSync + overwrite only on `/output` (never rmSync on the
   mount point).
+- 9 Dec 2026 rewrite (top-level session): `lib/model.ts` OLS machinery deduplicated into
+  one `fitLine` helper used by every fit, category adjustments and farm plan rewritten as
+  rule tables, dashboard `app.js` farm plan + sorting rewritten the same way. Pure refactor:
+  local runs on the kit snapshot are byte-identical to the pre-rewrite build (board.json,
+  data.js identical; 225 rows, rank 1 sentora-curator $92,392,447, LOO median x3.2813, mean
+  1.5984), two runs byte-identical, dashboard farm steps verified 225/225 against board.json.
